@@ -2,6 +2,8 @@ import os
 import time
 import logging
 from typing import List, Dict, Optional
+import cv2
+import numpy as np
 from playwright.sync_api import Page, TimeoutError
 
 from config import SELECTORS, SIDEGIG_TASKS_URL, SCREENSHOTS_DIR
@@ -250,6 +252,38 @@ class TaskManager:
             logger.error(f"Failed to capture screenshot: {e}")
             return None
 
+    def _screenshot_to_mp4(self, screenshot_path: str) -> Optional[str]:
+        """
+        Converts a screenshot (JPEG/PNG) into a short MP4 video file (~5 seconds).
+        Sidegig's video-proof tasks require an MP4 upload, not an image.
+        """
+        try:
+            img = cv2.imread(screenshot_path)
+            if img is None:
+                logger.error(f"Could not read screenshot for MP4 conversion: {screenshot_path}")
+                return None
+
+            h, w = img.shape[:2]
+            mp4_path = screenshot_path.rsplit('.', 1)[0] + '.mp4'
+            
+            # Use mp4v codec — widely accepted
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            fps = 24
+            duration_seconds = 5
+            out = cv2.VideoWriter(mp4_path, fourcc, fps, (w, h))
+            
+            for _ in range(fps * duration_seconds):
+                out.write(img)
+            out.release()
+            
+            logger.info(f"Generated MP4 proof video ({duration_seconds}s): {mp4_path}")
+            return mp4_path
+
+        except Exception as e:
+            logger.error(f"Failed to convert screenshot to MP4: {e}")
+            return None
+
+
     def _submit_proof(self, screenshot_path: str) -> bool:
         """
         Handles the Sidegig file upload input and submits the proof.
@@ -259,28 +293,54 @@ class TaskManager:
         try:
             logger.info("Attempting to upload proof to Sidegig...")
             
-            file_input_selector = SELECTORS.get("proof_upload_input", "input[type='file']")
             submit_btn_selector = SELECTORS.get("proof_submit_button", "button[type='submit']")
+
+            # Sidegig uses different input IDs depending on task type:
+            # - Video tasks (Spotify stream): input#proof_video
+            # - Image tasks (TikTok like, IG follow, etc.): input#proof_image
+            # Try both and use whichever is present in the DOM.
+            file_input_selector = None
+            for candidate in ["input#proof_video", "input#proof_image", "input[type='file']"]:
+                try:
+                    self.page.wait_for_selector(candidate, timeout=5000, state="attached")
+                    file_input_selector = candidate
+                    logger.info(f"Detected upload input: {candidate}")
+                    break
+                except TimeoutError:
+                    continue
             
-            # Wait for the file input to be in the DOM (it may be in a hidden panel)
-            self.page.wait_for_selector(file_input_selector, timeout=15000, state="attached")
+            if not file_input_selector:
+                logger.error("Could not find any file upload input on the submission form.")
+                return False
             
+            # If the task requires a video, convert the screenshot into a short MP4
+            upload_path = screenshot_path
+            if file_input_selector == "input#proof_video":
+                upload_path = self._screenshot_to_mp4(screenshot_path)
+                if not upload_path:
+                    logger.error("Failed to generate MP4 proof video.")
+                    return False
+
             # Using set_input_files to upload seamlessly (works even on hidden inputs)
-            self.page.set_input_files(file_input_selector, screenshot_path)
-            logger.info(f"Proof file loaded into input form: {screenshot_path}")
+            self.page.set_input_files(file_input_selector, upload_path)
+            logger.info(f"Proof file loaded into input form: {upload_path}")
             
-            # The submit button is hidden with class 'd-none' until the JS countdown 
-            # timer completes (~60s). Wait up to 75s for it to become visible.
-            logger.info("Waiting for JS countdown timer to reveal the submit button (up to 75s)...")
-            try:
-                self.page.wait_for_selector(
-                    f"{submit_btn_selector}:not(.d-none)",
-                    timeout=75000,
-                    state="visible"
-                )
-                logger.info("Submit button is now visible.")
-            except TimeoutError:
-                logger.warning("Submit button did not become visible after 75s. Attempting direct click anyway.")
+            # The submit button is hidden with class 'd-none' behind a JS countdown timer.
+            # We bypass it by injecting JS to clear all intervals (killing the timer) and 
+            # manually removing 'd-none' from the button to reveal it instantly.
+            logger.info("Bypassing JS countdown timer via page.evaluate()...")
+            self.page.evaluate("""
+                // Kill all running JS intervals (stops the countdown)
+                let id = window.setInterval(function(){}, 9999);
+                while (id--) { window.clearInterval(id); }
+                // Reveal the submit button immediately
+                const btn = document.getElementById('task_submit_btn');
+                if (btn) { btn.classList.remove('d-none'); }
+                // Also hide the progress bar div to clean up
+                const counter = document.getElementById('time-counter');
+                if (counter) { counter.classList.add('d-none'); }
+            """)
+            logger.info("Timer bypassed — submit button should now be visible.")
 
             # Solve the CAPTCHA on the submission form before clicking submit
             from captcha_solver import CaptchaSolver

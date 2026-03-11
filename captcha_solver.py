@@ -4,8 +4,8 @@ import base64
 import logging
 
 import requests
-import numpy as np
 import cv2
+import numpy as np
 from playwright.sync_api import Page, TimeoutError
 
 from config import SELECTORS, SCREENSHOTS_DIR, OLLAMA_HOST, OLLAMA_MODEL
@@ -126,32 +126,15 @@ class CaptchaSolver:
             with open(debug_path, "wb") as f:
                 f.write(img_bytes)
 
-            # --- 2. Preprocess image with K-Means for higher contrast ---
-            # This significantly improves Ollama's ability to read the digits
+            # --- 2. Upscale for easier reading by the vision model ---
             nparr = np.frombuffer(img_bytes, np.uint8)
             img_cv = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+            img_cv = cv2.resize(img_cv, None, fx=3, fy=3, interpolation=cv2.INTER_LANCZOS4)
+            _, encoded = cv2.imencode('.png', img_cv)
+            img_bytes = encoded.tobytes()
+            logger.info(f"Upscaled CAPTCHA image 3x before sending to Ollama.")
 
-            # K-Means to separate foreground (digits) from background
-            pixels = img_cv.reshape((-1, 3)).astype(np.float32)
-            criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 10, 1.0)
-            _, labels, _ = cv2.kmeans(pixels, 2, None, criteria, 10, cv2.KMEANS_RANDOM_CENTERS)
-
-            # The most common cluster is background — set it to white, rest to black
-            counts = np.bincount(labels.flatten())
-            bg_label = np.argmax(counts)
-            mask = labels.reshape(img_cv.shape[:2])
-            binary = np.full(img_cv.shape[:2], 255, dtype=np.uint8)
-            binary[mask != bg_label] = 0
-
-            # Upscale for clearer reading by the vision model
-            binary = cv2.resize(binary, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
-
-            success, encoded_img = cv2.imencode('.png', binary)
-            if not success:
-                return self._manual_fallback("Failed to encode preprocessed CAPTCHA image.")
-            img_bytes = encoded_img.tobytes()
-
-            # Encode preprocessed image for Ollama
+            # Encode upscaled image for Ollama
             img_base64 = base64.b64encode(img_bytes).decode('utf-8')
 
             # --- 3. Query Ollama ---
@@ -159,7 +142,7 @@ class CaptchaSolver:
             prompt_text = (
                 "This CAPTCHA image contains an addition equation with two numbers and a + sign.\n"
                 "TASK:\n"
-                "1. Look carefully at the image and read the two numbers (digits may be low contrast).\n"
+                "1. Look carefully at the image and read the two numbers (digits may be low contrast and 2 digits from the same number might have different colors, some digits might overlap).\n"
                 "2. Respond in EXACTLY this format:\n"
                 "NUMBERS: A + B = C\n"
                 "(where A and B are the numbers you see, and C is their sum)"

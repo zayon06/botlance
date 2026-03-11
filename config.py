@@ -41,7 +41,7 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 
 # Ollama Configuration for Local OCR
 OLLAMA_HOST = "http://localhost:11434"
-OLLAMA_MODEL = "qwen3-vl:2b"
+OLLAMA_MODEL = "qwen2.5vl:3b"
 
 # Whether to connect to CDP URL (Anti-detect browser like AdsPower) or launch local
 # If set, it will connect instead of launching locally.
