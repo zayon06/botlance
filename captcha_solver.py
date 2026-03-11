@@ -202,11 +202,25 @@ class CaptchaSolver:
                 pass  # No modal found or already dismissed — continue
 
             # --- 6. Fill CAPTCHA input ---
-            input_field = self.page.locator(SELECTORS["captcha_input"]).first
-            if not input_field.is_visible():
-                return self._manual_fallback("CAPTCHA input field not visible.")
-            input_field.click()
-            input_field.fill(str(result))
+            # Use JavaScript to bypass any modal that intercepts pointer events.
+            js_filled = self.page.evaluate(
+                """(value) => {
+                    const el = document.querySelector('input#captcha, input[name="captcha"], input[placeholder="enter recaptcha"]');
+                    if (!el) return false;
+                    el.value = value;
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                    return true;
+                }""",
+                str(result)
+            )
+            if not js_filled:
+                # JS fallback failed — try force-click as last resort
+                input_field = self.page.locator(SELECTORS["captcha_input"]).first
+                if not input_field.is_visible():
+                    return self._manual_fallback("CAPTCHA input field not visible.")
+                input_field.click(force=True)
+                input_field.fill(str(result))
             logger.info(f"Filled CAPTCHA input: {result}")
             random_delay(0.5, 1.0)
             return True
@@ -218,25 +232,8 @@ class CaptchaSolver:
 
     def _manual_fallback(self, reason: str) -> bool:
         """
-        Halts automation and alerts the user to manually solve the CAPTCHA.
+        Logs the CAPTCHA failure reason and returns False so the caller can
+        handle the error automatically — no human interaction required.
         """
-        logger.warning(f"\n{'='*50}")
-        logger.warning(f"⚠️ MANUAL CAPTCHA FALLBACK TRIGGERED ⚠️")
-        logger.warning(f"Reason: {reason}")
-        logger.warning("The script is now paused.")
-        logger.warning(f"Please look at the browser window, solve the CAPTCHA manually,")
-        logger.warning(f"and press ENTER in this console when done.")
-        logger.warning(f"{'='*50}\n")
-        
-        try:
-            # Play a console bell alert to grab attention
-            print('\a')
-            
-            # Halt execution until user presses enter
-            input("Press ENTER here after you have manually solved the CAPTCHA...")
-            
-            logger.info("Manual intervention recorded. Resuming automation...")
-            return True
-        except KeyboardInterrupt:
-            logger.error("User aborted during manual CAPTCHA fallback.")
-            return False
+        logger.error(f"CAPTCHA solving failed — {reason}. Skipping task.")
+        return False

@@ -38,6 +38,7 @@ class TaskManager:
             return True
         except TimeoutError:
             logger.error("Timeout: Failed to load tasks dashboard or task elements.")
+            self.current_page = 1  # Reset so the bot doesn't keep retrying the same dead page
             try:
                 debug_path = os.path.join(SCREENSHOTS_DIR, "debug_dashboard.html")
                 with open(debug_path, "w", encoding="utf-8") as f:
@@ -90,7 +91,7 @@ class TaskManager:
                     title_lower = title.lower()
                     
                     # Keywords that usually indicate complex tasks like signing up or downloading
-                    complex_keywords = ["app tester", "daily", "tv"]
+                    complex_keywords = ["app tester", "daily", "tv", "download", "register", "group"]
                     # Keywords that usually indicate simple social tasks
                     simple_keywords = ["follow", "download", "like", "visit", "subscribe", "join", "view", "stream", "retweet", "share", "comment", "my website"]
                     
@@ -206,30 +207,38 @@ class TaskManager:
 
     def _fetch_balance(self) -> None:
         """
-        Navigates to the wallet page, reads the current balance, and logs it.
+        Navigates to the wallet page, reads ONLY the total balance figure, and logs it.
+        Uses JS to find the first short currency-string in a stat/card element,
+        deliberately avoiding the earnings history table rows.
         Navigates back to the current task page afterwards.
         """
         try:
             current_url = self.page.url
             self.page.goto("https://app.sidegig.co/wallet", timeout=15000, wait_until="domcontentloaded")
             random_delay(1, 2)
-            # Balance is typically in an element like .balance, h2, or a prominent number
-            balance_selectors = [
-                ".wallet-balance", ".balance", "h2", ".amount",
-                "[class*='balance']", "[class*='wallet']"
-            ]
-            balance_text = None
-            for sel in balance_selectors:
-                try:
-                    el = self.page.locator(sel).first
-                    if el.is_visible(timeout=2000):
-                        text = el.inner_text().strip()
-                        # Only keep if it looks like a currency value
-                        if any(c.isdigit() for c in text):
-                            balance_text = text
-                            break
-                except Exception:
-                    continue
+
+            # Use JS to extract the balance: look for the first element whose text is a
+            # short currency string (e.g. "₦1,234.56" or "$50.00") inside a heading or
+            # stat/card container — NOT inside a table row, which is the earnings history.
+            balance_text = self.page.evaluate("""
+                () => {
+                    const currencyRe = /^[\\₦$€£]?[\\d,]+(\\.\\d{1,2})?$|^[\\d,]+(\\.\\d{1,2})?\\s*[\\₦$€£]?$/;
+                    // Candidate containers that hold summary stats (not table cells)
+                    const containers = document.querySelectorAll(
+                        'h1, h2, h3, h4, .card, .stat, [class*="balance"], [class*="wallet"], [class*="total"], [class*="amount"]'
+                    );
+                    for (const el of containers) {
+                        // Skip anything inside a table to avoid earnings-history rows
+                        if (el.closest('table, tbody, tr, td')) continue;
+                        const text = el.innerText.trim();
+                        // Must be short (not a paragraph) and look like a currency value
+                        if (text.length < 30 && currencyRe.test(text.replace(/,/g, ''))) {
+                            return text;
+                        }
+                    }
+                    return null;
+                }
+            """)
 
             if balance_text:
                 logger.info(f"💰 Current Balance: {balance_text}")

@@ -15,7 +15,7 @@ SIDEGIG_LOGIN_URL = f"{SIDEGIG_BASE_URL}/login"
 # CSS Selectors (Note: These are volatile and may require updates)
 SELECTORS = {
     # Login Page Example
-    "login_email": 'input[name="email"]',
+    "login_email": 'input#email',  # Field uses name="identity", id="email", type="text"
     "login_password": 'input[name="password"]',
     "login_submit": 'button[type="submit"]',
     

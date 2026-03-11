@@ -55,6 +55,11 @@ def main():
         session_tracker = SessionManager(tasks_before_break=args.breaks, break_min_mins=5.0, break_max_mins=15.0)
         captcha_solver = CaptchaSolver(main_page)
 
+        # Auto-login if not already logged in
+        if not brain.ensure_logged_in():
+            logger.critical("Could not log in to Sidegig. Check credentials in .env. Exiting.")
+            return
+
         logger.info("Configuration complete. Entering main task loop.")
         
         while True:
@@ -74,8 +79,8 @@ def main():
                 tasks = task_manager.scrape_available_tasks()
                 
                 if not tasks:
-                    logger.info("No active tasks found on this page. Resetting to page 3 and waiting...")
-                    task_manager.current_page = 3
+                    logger.info("No active tasks found on this page. Resetting to page 1 and waiting...")
+                    task_manager.current_page = 1
                     random_delay(30, 60)
                     continue
                     
