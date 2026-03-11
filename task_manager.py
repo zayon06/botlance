@@ -20,7 +20,7 @@ class TaskManager:
     def __init__(self, main_page: Page, browser_manager):
         self.page = main_page
         self.browser_manager = browser_manager
-        self.current_page = 3 # Start at page 3 as requested by user
+        self.current_page = 1  # Start from page 1
         
     def navigate_to_dashboard(self) -> bool:
         """Navigates to the Sidegig tasks dashboard and waits for it to load."""
@@ -90,9 +90,9 @@ class TaskManager:
                     title_lower = title.lower()
                     
                     # Keywords that usually indicate complex tasks like signing up or downloading
-                    complex_keywords = ["register", "sign up", "signup", "create", "app tester", "daily", "account", "tv", "premium"]
+                    complex_keywords = ["app tester", "daily", "tv"]
                     # Keywords that usually indicate simple social tasks
-                    simple_keywords = ["follow", "download", "like", "visit", "subscribe", "join", "view", "stream", "retweet", "share"]
+                    simple_keywords = ["follow", "download", "like", "visit", "subscribe", "join", "view", "stream", "retweet", "share", "comment", "my website"]
                     
                     if any(complex_word in title_lower for complex_word in complex_keywords):
                         logger.debug(f"Skipping complex task based on bad keyword: '{title}'")
@@ -191,6 +191,8 @@ class TaskManager:
             # 3. Submit proof to Sidegig
             if screenshot_path:
                 submission_success = self._submit_proof(screenshot_path)
+                if submission_success:
+                    self._fetch_balance()
                 return submission_success
                 
             return False
@@ -201,6 +203,44 @@ class TaskManager:
         except Exception as e:
             logger.error(f"Error performing task '{task_data['title']}': {e}")
             return False
+
+    def _fetch_balance(self) -> None:
+        """
+        Navigates to the wallet page, reads the current balance, and logs it.
+        Navigates back to the current task page afterwards.
+        """
+        try:
+            current_url = self.page.url
+            self.page.goto("https://app.sidegig.co/wallet", timeout=15000, wait_until="domcontentloaded")
+            random_delay(1, 2)
+            # Balance is typically in an element like .balance, h2, or a prominent number
+            balance_selectors = [
+                ".wallet-balance", ".balance", "h2", ".amount",
+                "[class*='balance']", "[class*='wallet']"
+            ]
+            balance_text = None
+            for sel in balance_selectors:
+                try:
+                    el = self.page.locator(sel).first
+                    if el.is_visible(timeout=2000):
+                        text = el.inner_text().strip()
+                        # Only keep if it looks like a currency value
+                        if any(c.isdigit() for c in text):
+                            balance_text = text
+                            break
+                except Exception:
+                    continue
+
+            if balance_text:
+                logger.info(f"💰 Current Balance: {balance_text}")
+            else:
+                logger.info("💰 Balance: (could not read — selector may need updating)")
+
+            # Return to where we were
+            self.page.goto(current_url, timeout=15000, wait_until="domcontentloaded")
+        except Exception as e:
+            logger.warning(f"Could not fetch balance: {e}")
+
 
     def _mock_social_action(self, task_page: Page) -> bool:
         """
