@@ -91,9 +91,9 @@ class TaskManager:
                     title_lower = title.lower()
                     
                     # Keywords that usually indicate complex tasks like signing up or downloading
-                    complex_keywords = ["app tester", "daily", "tv", "download", "register", "group"]
+                    complex_keywords = ["daily", "tv", "download", "register", "group"]
                     # Keywords that usually indicate simple social tasks
-                    simple_keywords = ["follow", "download", "like", "visit", "subscribe", "join", "view", "stream", "retweet", "share", "comment", "my website"]
+                    simple_keywords = ["follow", "download", "like", "visit", "subscribe", "join", "view", "stream", "retweet", "share", "comment", "my website", "app tester"]
                     
                     if any(complex_word in title_lower for complex_word in complex_keywords):
                         logger.debug(f"Skipping complex task based on bad keyword: '{title}'")
